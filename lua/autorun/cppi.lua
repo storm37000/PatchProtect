@@ -8,34 +8,55 @@ CPPI.CPPI_NOTIMPLEMENTED = 9090
 local PLAYER = FindMetaTable('Player')
 local ENTITY = FindMetaTable('Entity')
 
---ENTITY.old_InstallDataTable = ENTITY.InstallDataTable
---function ENTITY:InstallDataTable()
---  self:old_InstallDataTable()
---  self:DTVar( "Entity","ppowner" )
---end
+-- Ownership is stored in a DT Entity slot so it networks with the entity
+-- instead of using SetNW* or reliable net broadcasts.
+-- The var is appended after the entity's own SetupDataTables so explicit
+-- slots such as gmod_tool's TargetEntity1 stay untouched.
+local function HasFreeEntitySlot(ent)
+  if not ent.IsDTVarSlotUsed then return true end
+  for i = 0, 31 do
+    if not ent:IsDTVarSlotUsed('Entity', i) then return true end
+  end
+  return false
+end
 
-hook.Add( "OnEntityCreated", "pprotect_ownership_net", function( ent )
-  if not ent.InstallDataTable then ent.InstallDataTable = ENTITY.InstallDataTable end
+local function EnsurePPOwnerVar(ent)
+  if not IsValid(ent) or ent:IsWorld() then return false end
+  if ent.Getppowner then return true end
+
   if not ent.NetworkVar then
     ent:InstallDataTable()
-    --ent.InstallDataTable = function(myself) debug.Trace() end
   end
-  ent:NetworkVar( "Entity","ppowner" ) --this doesnt work for base_gmodentity for some reason?
-  --print(ent,"ppowner created")
-  --PrintTable(ent.dt)
---  function ent:Getppowner()
---    return self:GetDTEntity(1)
---  end
---  function ent:Setppowner(owner)
---    return self:SetDTEntity(1,owner)
---  end
---  timer.Simple(0, function()
---    if not IsValid(ent) then return end
---    for k, v in ipairs( ent:GetInternalVariable("m_GMOD_EHANDLE") ) do
---      print( k, v )
---    end
---  end)
-end )
+  if not ent.NetworkVar or not HasFreeEntitySlot(ent) then return false end
+
+  ent:NetworkVar('Entity', 'ppowner')
+  return ent.Getppowner ~= nil
+end
+
+local function SchedulePPOwnerVar(ent)
+  -- SetupDataTables order differs by realm, and a datatable created too early
+  -- can be rebuilt. Bind on the next tick, after the entity's own vars exist.
+  timer.Simple(0, function()
+    EnsurePPOwnerVar(ent)
+  end)
+end
+
+hook.Add('OnEntityCreated', 'pprotect_ownership_net', function(ent)
+  SchedulePPOwnerVar(ent)
+end)
+
+-- Catch entities that existed before this file loaded.
+hook.Add('InitPostEntity', 'pprotect_ownership_net', function()
+  for _, ent in ents.Iterator() do
+    EnsurePPOwnerVar(ent)
+  end
+end)
+
+if CLIENT then
+  hook.Add('NetworkEntityCreated', 'pprotect_ownership_net', function(ent)
+    SchedulePPOwnerVar(ent)
+  end)
+end
 
 -- Get name of prop protection
 function CPPI:GetName()
@@ -73,6 +94,9 @@ end
 
 -- Get the owner of an entity
 function ENTITY:CPPIGetOwner()
+  if SERVER and not self.Getppowner then
+    EnsurePPOwnerVar(self)
+  end
   if not self.Getppowner then return end
   local owner = self:Getppowner()
   if owner == NULL then return end
@@ -83,10 +107,10 @@ if CLIENT then return end
 
 -- Set owner of an entity
 function ENTITY:CPPISetOwner(ply)
-  --print(self,"ppowner set")
+  if not self.Setppowner and not EnsurePPOwnerVar(self) then return false end
   if not self.Setppowner then return false end
   if hook.Run('CPPIAssignOwnership', ply, self, CPPI.CPPI_NOTIMPLEMENTED) == false then return false end
-    self:Setppowner(ply)
+  self:Setppowner(ply)
   return true
 end
 
