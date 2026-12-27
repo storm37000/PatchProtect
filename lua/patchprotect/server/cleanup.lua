@@ -46,7 +46,8 @@ end
 -- Cleanup Unowned Props
 local function cleanupUnowned(ply)
   for _, ent in ents.Iterator() do
-    if ent:CPPIGetOwner() == nil and !ent:IsWorld() then
+    if ent:IsWorld() or ent:IsPlayer() or ent:CreatedByMap() then continue end
+    if ent:CPPIGetOwner() == nil then
       ent:Remove()
     end
 	end
